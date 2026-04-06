@@ -220,12 +220,12 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
-    ## Autoregressive Generation: Polar Embedding Traces
+    ## Watch the Model Talk
 
-    Watch the model generate text token by token. Each token's 384-dim
-    final-layer embedding is drawn as a polar trace. **Gray** traces are
-    the prompt tokens; **colored** traces are the generated tokens that
-    accumulate as you advance the slider.
+    Each token gets its own polar chart — a 384-dim fingerprint. **Gray**
+    charts are the prompt tokens (always visible). Advance the slider to
+    generate tokens one at a time — each new **colored** chart is a word
+    the model just produced.
     """)
     return
 
@@ -244,10 +244,34 @@ def _(generate_with_embeddings, model, text_input, tokenizer):
 def _(gen_tokens, mo):
     gen_slider = mo.ui.slider(
         start=0, stop=len(gen_tokens), value=min(5, len(gen_tokens)), step=1,
-        label="Generated tokens to show",
+        label="Generation step",
     )
     gen_slider
     return (gen_slider,)
+
+
+@app.cell
+def _(gen_prompt_tokens, gen_slider, gen_tokens, mo):
+    import plotly.colors as _pc2
+
+    _PALETTE = _pc2.qualitative.Dark24
+    _parts = []
+    for _tok in gen_prompt_tokens:
+        _parts.append(
+            f'<span style="color:#999;margin-right:2px">{_tok}</span>'
+        )
+    for _k in range(gen_slider.value):
+        _base = _PALETTE[_k % len(_PALETTE)]
+        _parts.append(
+            f'<span style="color:{_base};font-weight:bold;margin-right:2px">'
+            f'{gen_tokens[_k]}</span>'
+        )
+    mo.Html(
+        '<div style="font-family:monospace;font-size:14px;padding:8px;'
+        'background:#f8f8f8;border-radius:6px;line-height:1.8">'
+        + "".join(_parts) + "</div>"
+    )
+    return
 
 
 @app.cell
@@ -255,90 +279,108 @@ def _(
     gen_embeddings, gen_prompt_embeddings, gen_prompt_tokens, gen_tokens,
     gen_slider, mo, np,
 ):
+    import math as _math
     import plotly.graph_objects as _go
     import plotly.colors as _pc
+    from plotly.subplots import make_subplots as _make_subplots
 
+    _PALETTE = _pc.qualitative.Dark24
+    _COLS = 5
     _n_show = gen_slider.value
+    _n_prompt = len(gen_prompt_tokens)
+    _n_total = _n_prompt + _n_show
+    _n_rows = _math.ceil(_n_total / _COLS) if _n_total > 0 else 1
+
     _d = gen_prompt_embeddings.shape[1]
     _theta = [f"d{i}" for i in range(_d)]
 
-    def _rgba(hex_or_rgb, alpha):
-        c = hex_or_rgb
-        if c.startswith("#"):
-            r, g, b = int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
-            return f"rgba({r},{g},{b},{alpha})"
-        if c.startswith("rgb("):
-            return c.replace("rgb(", "rgba(").replace(")", f",{alpha})")
-        return c
+    # Build subplot titles: prompt tokens + generated tokens shown so far
+    _titles = list(gen_prompt_tokens) + [gen_tokens[k] for k in range(_n_show)]
+    # Pad to fill the grid
+    _titles += [""] * (_n_rows * _COLS - len(_titles))
 
-    _fig = _go.Figure()
+    _specs = [[{"type": "polar"} for _ in range(_COLS)] for _ in range(_n_rows)]
 
-    # Prompt tokens — muted gray traces
-    for _i in range(len(gen_prompt_tokens)):
-        _tok = gen_prompt_tokens[_i]
+    _fig = _make_subplots(
+        rows=_n_rows, cols=_COLS,
+        specs=_specs,
+        subplot_titles=_titles,
+    )
+
+    # Compute shared radial range across all visible tokens
+    _all_embs = list(gen_prompt_embeddings)
+    if _n_show > 0:
+        _all_embs.extend(gen_embeddings[:_n_show])
+    _r_max = max(np.abs(e).max() for e in _all_embs) * 1.05
+
+    # Prompt tokens — gray mini polar charts
+    for _i in range(_n_prompt):
+        _row = _i // _COLS + 1
+        _col = _i % _COLS + 1
         _emb = gen_prompt_embeddings[_i]
         _vals = np.abs(_emb).tolist()
         _raw = _emb.tolist()
+        _tok = gen_prompt_tokens[_i]
         _fig.add_trace(
             _go.Scatterpolar(
                 r=_vals + [_vals[0]],
                 theta=_theta + [_theta[0]],
-                name=f"[{_i}] {_tok}",
-                line=dict(width=1, color="rgba(150,150,150,0.4)"),
+                name=_tok,
+                showlegend=False,
+                line=dict(width=1, color="rgba(150,150,150,0.5)"),
                 fill="toself",
-                fillcolor="rgba(150,150,150,0.05)",
-                customdata=[[_tok, str(_i), f"{_raw[j]:.3f}"] for j in range(_d)]
-                    + [[_tok, str(_i), f"{_raw[0]:.3f}"]],
+                fillcolor="rgba(150,150,150,0.08)",
                 hovertemplate=(
-                    "token: %{customdata[0]}<br>pos: %{customdata[1]}<br>"
-                    "%{theta}: %{customdata[2]}<br>|value|: %{r:.3f}"
-                    "<extra>prompt</extra>"
+                    f"<b>{_tok}</b> (prompt [{_i}])<br>"
+                    "%{theta}: %{r:.3f}<extra></extra>"
                 ),
-            )
+            ),
+            row=_row, col=_col,
         )
 
-    # Generated tokens — vivid colored traces, accumulate with slider
-    _PALETTE = _pc.qualitative.Dark24
-    _n_prompt = len(gen_prompt_tokens)
+    # Generated tokens — colored mini polar charts
     for _k in range(_n_show):
-        _tok = gen_tokens[_k]
+        _idx = _n_prompt + _k
+        _row = _idx // _COLS + 1
+        _col = _idx % _COLS + 1
         _emb = gen_embeddings[_k]
         _vals = np.abs(_emb).tolist()
         _raw = _emb.tolist()
-        _pos = _n_prompt + _k
+        _tok = gen_tokens[_k]
         _base = _PALETTE[_k % len(_PALETTE)]
         _fig.add_trace(
             _go.Scatterpolar(
                 r=_vals + [_vals[0]],
                 theta=_theta + [_theta[0]],
-                name=f"[{_pos}] {_tok}",
-                line=dict(width=1.5, color=_rgba(_base, 0.8)),
+                name=_tok,
+                showlegend=False,
+                line=dict(width=1.3, color=_base),
                 fill="toself",
-                fillcolor=_rgba(_base, 0.15),
-                customdata=[[_tok, str(_pos), f"{_raw[j]:.3f}"] for j in range(_d)]
-                    + [[_tok, str(_pos), f"{_raw[0]:.3f}"]],
+                fillcolor=_base.replace("rgb(", "rgba(").replace(")", ",0.15)")
+                    if _base.startswith("rgb(")
+                    else _base,
                 hovertemplate=(
-                    "token: %{customdata[0]}<br>pos: %{customdata[1]}<br>"
-                    "%{theta}: %{customdata[2]}<br>|value|: %{r:.3f}"
-                    "<extra>generated</extra>"
+                    f"<b>{_tok}</b> (generated [{_idx}])<br>"
+                    "%{theta}: %{r:.3f}<extra></extra>"
                 ),
-            )
+            ),
+            row=_row, col=_col,
         )
 
+    # Apply shared polar axis settings to all subplots
+    _polar_kw = dict(
+        radialaxis=dict(visible=False, range=[0, _r_max]),
+        angularaxis=dict(showticklabels=False),
+    )
+    _layout_updates = {"polar": _polar_kw}
+    for _s in range(2, _n_total + 1):
+        _layout_updates[f"polar{_s}"] = _polar_kw
+
     _fig.update_layout(
-        polar=dict(
-            radialaxis=dict(visible=False),
-            angularaxis=dict(
-                tickmode="array",
-                tickvals=[f"d{i}" for i in range(0, _d, 32)],
-                ticktext=[str(i) for i in range(0, _d, 32)],
-                tickfont=dict(size=9),
-            ),
-        ),
-        legend=dict(font=dict(size=9), itemclick="toggle", itemdoubleclick="toggleothers"),
-        height=600,
-        margin=dict(t=60, b=20, l=30, r=30),
-        title="Autoregressive Generation — Final-Layer Embeddings",
+        **_layout_updates,
+        height=220 * _n_rows,
+        margin=dict(t=40, b=20, l=20, r=20),
+        showlegend=False,
     )
 
     mo.ui.plotly(_fig)
