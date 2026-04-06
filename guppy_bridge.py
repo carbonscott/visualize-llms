@@ -82,6 +82,11 @@ def load_guppy_model():
     return model, tokenizer
 
 
+def _clean_token(tok):
+    """Replace BPE byte-level space marker with a regular space."""
+    return tok.replace("\u0120", " ")
+
+
 def forward_with_intermediates(model, tokenizer, text):
     """Run a forward pass and capture per-layer intermediates via hooks.
 
@@ -95,7 +100,7 @@ def forward_with_intermediates(model, tokenizer, text):
 
     encoding = tokenizer.encode(text)
     token_ids = encoding.ids
-    token_names = encoding.tokens
+    token_names = [_clean_token(t) for t in encoding.tokens]
 
     input_ids = torch.tensor([token_ids], dtype=torch.long)
 
@@ -157,7 +162,7 @@ def generate_with_embeddings(model, tokenizer, prompt, max_tokens=32):
 
     encoding = tokenizer.encode(prompt)
     token_ids = encoding.ids
-    prompt_token_names = encoding.tokens
+    prompt_token_names = [_clean_token(t) for t in encoding.tokens]
 
     idx = torch.tensor([token_ids], dtype=torch.long)
 
@@ -194,7 +199,7 @@ def generate_with_embeddings(model, tokenizer, prompt, max_tokens=32):
                 tok_str = tokenizer.id_to_token(next_id.item())
                 if tok_str is None:
                     tok_str = tokenizer.decode([next_id.item()])
-                generated_token_names.append(tok_str)
+                generated_token_names.append(_clean_token(tok_str))
 
                 # Extend sequence and run forward
                 idx = torch.cat([idx, next_id], dim=1)

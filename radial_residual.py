@@ -22,7 +22,13 @@ def _():
     import numpy as np
     from guppy_bridge import load_guppy_model, forward_with_intermediates, generate_with_embeddings
 
-    return forward_with_intermediates, generate_with_embeddings, load_guppy_model, mo, np
+    return (
+        forward_with_intermediates,
+        generate_with_embeddings,
+        load_guppy_model,
+        mo,
+        np,
+    )
 
 
 @app.cell(hide_code=True)
@@ -90,8 +96,13 @@ def _(mo):
 
 @app.cell
 def _(
-    layer_slider, mo, np,
-    outputs_per_layer, residuals_per_layer, token_names, token_picker,
+    layer_slider,
+    mo,
+    np,
+    outputs_per_layer,
+    residuals_per_layer,
+    token_names,
+    token_picker,
 ):
     import plotly.graph_objects as _go
     import plotly.colors as _pc
@@ -246,8 +257,12 @@ def _(gen_tokens, mo):
         start=0, stop=len(gen_tokens), value=min(5, len(gen_tokens)), step=1,
         label="Generation step",
     )
-    gen_slider
-    return (gen_slider,)
+    cols_slider = mo.ui.slider(
+        start=3, stop=16, value=5, step=1,
+        label="Charts per row",
+    )
+    mo.hstack([gen_slider, cols_slider], justify="start", gap=1)
+    return cols_slider, gen_slider
 
 
 @app.cell
@@ -276,8 +291,14 @@ def _(gen_prompt_tokens, gen_slider, gen_tokens, mo):
 
 @app.cell
 def _(
-    gen_embeddings, gen_prompt_embeddings, gen_prompt_tokens, gen_tokens,
-    gen_slider, mo, np,
+    cols_slider,
+    gen_embeddings,
+    gen_prompt_embeddings,
+    gen_prompt_tokens,
+    gen_slider,
+    gen_tokens,
+    mo,
+    np,
 ):
     import math as _math
     import plotly.graph_objects as _go
@@ -285,17 +306,17 @@ def _(
     from plotly.subplots import make_subplots as _make_subplots
 
     _PALETTE = _pc.qualitative.Dark24
-    _COLS = 5
+    _COLS = cols_slider.value
     _n_show = gen_slider.value
     _n_prompt = len(gen_prompt_tokens)
-    _n_total = _n_prompt + _n_show
+    _n_total = _n_prompt + len(gen_tokens)
     _n_rows = _math.ceil(_n_total / _COLS) if _n_total > 0 else 1
 
     _d = gen_prompt_embeddings.shape[1]
     _theta = [f"d{i}" for i in range(_d)]
 
     # Build subplot titles: prompt tokens + generated tokens shown so far
-    _titles = list(gen_prompt_tokens) + [gen_tokens[k] for k in range(_n_show)]
+    _titles = list(gen_prompt_tokens) + list(gen_tokens[:_n_show]) + [""] * (len(gen_tokens) - _n_show)
     # Pad to fill the grid
     _titles += [""] * (_n_rows * _COLS - len(_titles))
 
