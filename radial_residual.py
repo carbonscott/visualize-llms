@@ -28,13 +28,13 @@ def _():
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
-    # Radial Side-by-Side: Full Representation vs Residual
+    # Radial Side-by-Side: GuppyLM Representations
 
-    A transformer block computes `output = input + block(input)`. The left
-    chart shows the **full representation** after each layer. The right chart
-    shows **only the residual** — the nudge that layer applied. Step through
-    layers to watch the representation evolve while seeing each layer's
-    unique contribution.
+    Visualizing **GuppyLM** (8.7M-param transformer) internals. A transformer
+    block computes `output = input + block(input)`. The left chart shows the
+    **full representation** after each layer. The right chart shows **only the
+    residual** — the nudge that layer applied. Step through layers to watch the
+    representation evolve while seeing each layer's unique contribution.
     """)
     return
 
@@ -46,9 +46,19 @@ def _(load_guppy_model):
 
 
 @app.cell
-def _(forward_with_intermediates, model, tokenizer):
-    _text = "The quick brown fox jumps over the lazy dog"
-    _result = forward_with_intermediates(model, tokenizer, _text)
+def _(mo):
+    text_input = mo.ui.text_area(
+        value="The quick brown fox jumps over the lazy dog",
+        label="Enter text to visualize",
+        full_width=True,
+    )
+    text_input
+    return (text_input,)
+
+
+@app.cell
+def _(forward_with_intermediates, model, text_input, tokenizer):
+    _result = forward_with_intermediates(model, tokenizer, text_input.value)
     token_names = _result["token_names"]
     outputs_per_layer = _result["outputs_per_layer"]
     residuals_per_layer = _result["residuals_per_layer"]
