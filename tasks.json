@@ -1,0 +1,76 @@
+{
+  "project": "visualize-llms",
+  "branch": "ralph/guppylm-integration",
+  "description": "Replace synthetic random data in radial_residual.py with real GuppyLM (8.7M param transformer) outputs via hook-based intermediate extraction",
+  "stories": [
+    {
+      "id": "US-001",
+      "title": "GuppyLM model download and loading helper",
+      "acceptanceCriteria": [
+        "New file guppy_bridge.py in project root with functions: ensure_model_downloaded() and load_guppy_model()",
+        "ensure_model_downloaded() uses huggingface_hub.snapshot_download to fetch arman-bd/guppylm-9M into models/guppylm-9M/, skipping if already present",
+        "load_guppy_model() adds externals/guppylm to sys.path, imports GuppyConfig and GuppyLM, loads weights + tokenizer, returns (model, tokenizer) tuple",
+        "Running python guppy_bridge.py as a smoke test prints model loaded and exits without error",
+        "models/ directory is added to .gitignore"
+      ],
+      "priority": 1,
+      "passes": true
+    },
+    {
+      "id": "US-002",
+      "title": "Hook-based per-layer intermediate extraction",
+      "acceptanceCriteria": [
+        "New function forward_with_intermediates(model, tokenizer, text) in guppy_bridge.py",
+        "Uses torch register_forward_hook on each Block to capture (input, output) per layer",
+        "Returns dict with keys: token_names (list[str]), outputs_per_layer (list of numpy arrays shape [n_tokens, 384]), residuals_per_layer (list of numpy arrays shape [n_tokens, 384])",
+        "len(outputs_per_layer) == 7 (embedding + 6 layers), len(residuals_per_layer) == 6",
+        "Hooks are removed after the forward pass via hook handles",
+        "Running python guppy_bridge.py with a test sentence prints shapes and first token names"
+      ],
+      "priority": 2,
+      "passes": true
+    },
+    {
+      "id": "US-003",
+      "title": "Wire GuppyLM into radial_residual notebook",
+      "acceptanceCriteria": [
+        "PEP 723 deps updated: add torch, tokenizers, huggingface_hub; remove einops",
+        "Synthetic data cell replaced with guppy_bridge.load_guppy_model() call",
+        "Transformer simulation cell (run_block loop) replaced with guppy_bridge.forward_with_intermediates()",
+        "n_tokens_slider and n_layers_slider removed (token count and layer count come from model)",
+        "Layer slider stop value fixed to 5 (6 GuppyLM layers, indices 0-5)",
+        "Notebook runs without error via: uvx marimo run radial_residual.py"
+      ],
+      "priority": 3,
+      "passes": true
+    },
+    {
+      "id": "US-004",
+      "title": "UI enhancements: text input and real token names",
+      "acceptanceCriteria": [
+        "mo.ui.text_area widget for user to enter custom text with a default example sentence",
+        "Token picker shows actual BPE token strings instead of tok_0, tok_1",
+        "Cluster label references (c0, c1) removed from token picker and legend",
+        "Markdown header cell updated to mention GuppyLM model instead of synthetic data",
+        "Notebook runs end-to-end with custom user text input and displays correct radial charts"
+      ],
+      "priority": 4,
+      "passes": true
+    },
+    {
+      "id": "US-005",
+      "title": "Autoregressive generation polar visualization",
+      "acceptanceCriteria": [
+        "New section in notebook below the residual visualization with its own markdown header",
+        "New function generate_with_embeddings(model, tokenizer, prompt, max_tokens) in guppy_bridge.py that yields per-token final-layer embeddings during autoregressive generation",
+        "Slider controls how many generated tokens are shown (0 to max_tokens)",
+        "Prompt tokens rendered as muted/gray polar traces, generated tokens as vivid distinct-color traces",
+        "Traces accumulate as the slider advances — each new token's 384-dim embedding appears as a new polar string",
+        "Hover shows decoded BPE token string and position index for each trace",
+        "Works end-to-end: user types prompt, model generates, polar chart builds up token by token"
+      ],
+      "priority": 5,
+      "passes": true
+    }
+  ]
+}
