@@ -20,9 +20,9 @@ app = marimo.App(width="full")
 def _():
     import marimo as mo
     import numpy as np
-    from guppy_bridge import load_guppy_model, forward_with_intermediates
+    from guppy_bridge import load_guppy_model, forward_with_intermediates, generate_with_embeddings
 
-    return forward_with_intermediates, load_guppy_model, mo, np
+    return forward_with_intermediates, generate_with_embeddings, load_guppy_model, mo, np
 
 
 @app.cell(hide_code=True)
@@ -214,6 +214,134 @@ def _(mo):
     which dimensions it chose to push and by how much. Compare across layers
     to see how the transformer distributes its work.
     """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
+    ## Autoregressive Generation: Polar Embedding Traces
+
+    Watch the model generate text token by token. Each token's 384-dim
+    final-layer embedding is drawn as a polar trace. **Gray** traces are
+    the prompt tokens; **colored** traces are the generated tokens that
+    accumulate as you advance the slider.
+    """)
+    return
+
+
+@app.cell
+def _(generate_with_embeddings, model, text_input, tokenizer):
+    _gen = generate_with_embeddings(model, tokenizer, text_input.value, max_tokens=32)
+    gen_prompt_tokens = _gen["prompt_tokens"]
+    gen_prompt_embeddings = _gen["prompt_embeddings"]
+    gen_tokens = _gen["generated_tokens"]
+    gen_embeddings = _gen["generated_embeddings"]
+    return gen_embeddings, gen_prompt_embeddings, gen_prompt_tokens, gen_tokens
+
+
+@app.cell
+def _(gen_tokens, mo):
+    gen_slider = mo.ui.slider(
+        start=0, stop=len(gen_tokens), value=min(5, len(gen_tokens)), step=1,
+        label="Generated tokens to show",
+    )
+    gen_slider
+    return (gen_slider,)
+
+
+@app.cell
+def _(
+    gen_embeddings, gen_prompt_embeddings, gen_prompt_tokens, gen_tokens,
+    gen_slider, mo, np,
+):
+    import plotly.graph_objects as _go
+    import plotly.colors as _pc
+
+    _n_show = gen_slider.value
+    _d = gen_prompt_embeddings.shape[1]
+    _theta = [f"d{i}" for i in range(_d)]
+
+    def _rgba(hex_or_rgb, alpha):
+        c = hex_or_rgb
+        if c.startswith("#"):
+            r, g, b = int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
+            return f"rgba({r},{g},{b},{alpha})"
+        if c.startswith("rgb("):
+            return c.replace("rgb(", "rgba(").replace(")", f",{alpha})")
+        return c
+
+    _fig = _go.Figure()
+
+    # Prompt tokens — muted gray traces
+    for _i in range(len(gen_prompt_tokens)):
+        _tok = gen_prompt_tokens[_i]
+        _emb = gen_prompt_embeddings[_i]
+        _vals = np.abs(_emb).tolist()
+        _raw = _emb.tolist()
+        _fig.add_trace(
+            _go.Scatterpolar(
+                r=_vals + [_vals[0]],
+                theta=_theta + [_theta[0]],
+                name=f"[{_i}] {_tok}",
+                line=dict(width=1, color="rgba(150,150,150,0.4)"),
+                fill="toself",
+                fillcolor="rgba(150,150,150,0.05)",
+                customdata=[[_tok, str(_i), f"{_raw[j]:.3f}"] for j in range(_d)]
+                    + [[_tok, str(_i), f"{_raw[0]:.3f}"]],
+                hovertemplate=(
+                    "token: %{customdata[0]}<br>pos: %{customdata[1]}<br>"
+                    "%{theta}: %{customdata[2]}<br>|value|: %{r:.3f}"
+                    "<extra>prompt</extra>"
+                ),
+            )
+        )
+
+    # Generated tokens — vivid colored traces, accumulate with slider
+    _PALETTE = _pc.qualitative.Dark24
+    _n_prompt = len(gen_prompt_tokens)
+    for _k in range(_n_show):
+        _tok = gen_tokens[_k]
+        _emb = gen_embeddings[_k]
+        _vals = np.abs(_emb).tolist()
+        _raw = _emb.tolist()
+        _pos = _n_prompt + _k
+        _base = _PALETTE[_k % len(_PALETTE)]
+        _fig.add_trace(
+            _go.Scatterpolar(
+                r=_vals + [_vals[0]],
+                theta=_theta + [_theta[0]],
+                name=f"[{_pos}] {_tok}",
+                line=dict(width=1.5, color=_rgba(_base, 0.8)),
+                fill="toself",
+                fillcolor=_rgba(_base, 0.15),
+                customdata=[[_tok, str(_pos), f"{_raw[j]:.3f}"] for j in range(_d)]
+                    + [[_tok, str(_pos), f"{_raw[0]:.3f}"]],
+                hovertemplate=(
+                    "token: %{customdata[0]}<br>pos: %{customdata[1]}<br>"
+                    "%{theta}: %{customdata[2]}<br>|value|: %{r:.3f}"
+                    "<extra>generated</extra>"
+                ),
+            )
+        )
+
+    _fig.update_layout(
+        polar=dict(
+            radialaxis=dict(visible=False),
+            angularaxis=dict(
+                tickmode="array",
+                tickvals=[f"d{i}" for i in range(0, _d, 32)],
+                ticktext=[str(i) for i in range(0, _d, 32)],
+                tickfont=dict(size=9),
+            ),
+        ),
+        legend=dict(font=dict(size=9), itemclick="toggle", itemdoubleclick="toggleothers"),
+        height=600,
+        margin=dict(t=60, b=20, l=30, r=30),
+        title="Autoregressive Generation — Final-Layer Embeddings",
+    )
+
+    mo.ui.plotly(_fig)
     return
 
 

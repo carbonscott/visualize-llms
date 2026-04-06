@@ -139,6 +139,87 @@ def forward_with_intermediates(model, tokenizer, text):
     }
 
 
+def generate_with_embeddings(model, tokenizer, prompt, max_tokens=32):
+    """Autoregressive generation capturing final-layer embeddings.
+
+    Runs the model autoregressively, collecting the post-LayerNorm
+    (final-layer) embedding for every token position at each step.
+
+    Returns dict with:
+        prompt_tokens: list[str] of BPE token strings for the prompt
+        prompt_embeddings: numpy array [n_prompt, d_model]
+        generated_tokens: list[str] of BPE token strings for generated tokens
+        generated_embeddings: numpy array [n_generated, d_model]
+    """
+    import torch
+    import torch.nn.functional as F
+    import numpy as np
+
+    encoding = tokenizer.encode(prompt)
+    token_ids = encoding.ids
+    prompt_token_names = encoding.tokens
+
+    idx = torch.tensor([token_ids], dtype=torch.long)
+
+    # Hook the final LayerNorm to capture post-norm hidden states
+    captured = []
+
+    def norm_hook(module, inp, out):
+        captured.append(out.detach().squeeze(0).cpu().numpy())
+
+    handle = model.norm.register_forward_hook(norm_hook)
+
+    generated_token_names = []
+    generated_embeds = []
+
+    try:
+        with torch.no_grad():
+            # Forward pass on prompt to get prompt embeddings + first logits
+            logits, _ = model(idx)
+            prompt_embeddings = captured[-1]  # [n_prompt, d_model]
+
+            for _ in range(max_tokens):
+                # Sample next token — suppress EOS/BOS/PAD so generation
+                # always produces max_tokens content tokens
+                next_logits = logits[:, -1, :] / 0.7
+                for suppress_id in (model.config.eos_id, model.config.bos_id,
+                                    model.config.pad_id):
+                    next_logits[:, suppress_id] = float("-inf")
+                v, _ = torch.topk(next_logits, min(50, next_logits.size(-1)))
+                next_logits[next_logits < v[:, [-1]]] = float("-inf")
+                probs = F.softmax(next_logits, dim=-1)
+                next_id = torch.multinomial(probs, num_samples=1)
+
+                # Decode the generated token
+                tok_str = tokenizer.id_to_token(next_id.item())
+                if tok_str is None:
+                    tok_str = tokenizer.decode([next_id.item()])
+                generated_token_names.append(tok_str)
+
+                # Extend sequence and run forward
+                idx = torch.cat([idx, next_id], dim=1)
+                idx_cond = idx[:, -model.config.max_seq_len :]
+                captured.clear()
+                logits, _ = model(idx_cond)
+
+                # Last position embedding = the new token's embedding
+                generated_embeds.append(captured[-1][-1])
+    finally:
+        handle.remove()
+
+    if generated_embeds:
+        generated_embeddings = np.stack(generated_embeds)
+    else:
+        generated_embeddings = np.empty((0, prompt_embeddings.shape[1]))
+
+    return {
+        "prompt_tokens": prompt_token_names,
+        "prompt_embeddings": prompt_embeddings,
+        "generated_tokens": generated_token_names,
+        "generated_embeddings": generated_embeddings,
+    }
+
+
 if __name__ == "__main__":
     model, tokenizer = load_guppy_model()
     print("model loaded")
@@ -151,3 +232,10 @@ if __name__ == "__main__":
     print(f"residuals_per_layer: {len(result['residuals_per_layer'])} layers")
     for i, arr in enumerate(result['residuals_per_layer']):
         print(f"  residual {i}: shape {arr.shape}")
+
+    print("\n--- generate_with_embeddings ---")
+    gen = generate_with_embeddings(model, tokenizer, "The quick brown fox")
+    print(f"prompt_tokens: {gen['prompt_tokens']}")
+    print(f"prompt_embeddings: {gen['prompt_embeddings'].shape}")
+    print(f"generated_tokens: {gen['generated_tokens'][:10]}")
+    print(f"generated_embeddings: {gen['generated_embeddings'].shape}")
