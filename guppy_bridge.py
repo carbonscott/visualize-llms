@@ -82,6 +82,72 @@ def load_guppy_model():
     return model, tokenizer
 
 
+def forward_with_intermediates(model, tokenizer, text):
+    """Run a forward pass and capture per-layer intermediates via hooks.
+
+    Returns dict with:
+        token_names: list[str] of decoded BPE tokens
+        outputs_per_layer: list of numpy arrays [n_tokens, d_model] (7 = embedding + 6 layers)
+        residuals_per_layer: list of numpy arrays [n_tokens, d_model] (6 layers)
+    """
+    import torch
+    import numpy as np
+
+    encoding = tokenizer.encode(text)
+    token_ids = encoding.ids
+    token_names = encoding.tokens
+
+    input_ids = torch.tensor([token_ids], dtype=torch.long)
+
+    # Storage for hook captures
+    block_inputs = []
+    block_outputs = []
+
+    def make_hook(store_in, store_out):
+        def hook_fn(module, inp, out):
+            # inp is a tuple; first element is the hidden state tensor
+            store_in.append(inp[0].detach().squeeze(0).cpu().numpy())
+            store_out.append(out.detach().squeeze(0).cpu().numpy())
+        return hook_fn
+
+    # Register hooks on each Block
+    handles = []
+    for block in model.blocks:
+        h = block.register_forward_hook(make_hook(block_inputs, block_outputs))
+        handles.append(h)
+
+    try:
+        with torch.no_grad():
+            model(input_ids)
+    finally:
+        for h in handles:
+            h.remove()
+
+    # outputs_per_layer[0] = embedding output (= input to first block)
+    # outputs_per_layer[1..6] = output of each block
+    outputs_per_layer = [block_inputs[0]] + block_outputs
+
+    # residuals[i] = block_output[i] - block_input[i]
+    residuals_per_layer = [
+        block_outputs[i] - block_inputs[i] for i in range(len(block_inputs))
+    ]
+
+    return {
+        "token_names": token_names,
+        "outputs_per_layer": outputs_per_layer,
+        "residuals_per_layer": residuals_per_layer,
+    }
+
+
 if __name__ == "__main__":
     model, tokenizer = load_guppy_model()
     print("model loaded")
+
+    result = forward_with_intermediates(model, tokenizer, "The quick brown fox")
+    print(f"token_names: {result['token_names'][:5]}...")
+    print(f"outputs_per_layer: {len(result['outputs_per_layer'])} layers")
+    for i, arr in enumerate(result['outputs_per_layer']):
+        print(f"  layer {i}: shape {arr.shape}")
+    print(f"residuals_per_layer: {len(result['residuals_per_layer'])} layers")
+    for i, arr in enumerate(result['residuals_per_layer']):
+        print(f"  residual {i}: shape {arr.shape}")
